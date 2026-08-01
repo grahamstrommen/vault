@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="VAULT"/>
+<meta name="theme-color" content="#0B0A08"/>
+<title>THE VAULT</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0B0A08; --card:#121009; --line:#262015; --hair:#1C1810;
+  --bone:#EDE6D6; --dim:#6B6252; --faint:#3D372B;
+  --gold:#C9A227; --green:#57A773; --red:#C4453C;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{background:var(--bg);color:var(--bone);font-family:'JetBrains Mono',ui-monospace,monospace;min-height:100vh;font-size:14px}
+.disp{font-family:'Barlow Condensed',system-ui,sans-serif}
+input{font-family:'JetBrains Mono',monospace;background:var(--bg);border:1px solid var(--line);border-radius:3px;color:var(--bone);padding:10px 12px;font-size:13px;outline:none;width:100%}
+input:focus{border-color:#8A7119}
+input::placeholder{color:var(--faint)}
+button{cursor:pointer;font-family:inherit}
+.wrap{max-width:430px;margin:0 auto;padding:0 16px 70px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:16px;margin-bottom:12px}
+.eyebrow{font-size:10px;letter-spacing:.22em;color:var(--dim);font-weight:500;text-transform:uppercase}
+.btn{background:var(--gold);color:#0B0A08;border:none;border-radius:3px;padding:0 16px;font-weight:700;font-size:13px;height:41px;white-space:nowrap;letter-spacing:.05em;font-family:'JetBrains Mono',monospace}
+.ghost{background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:7px 12px;font-size:11px;letter-spacing:.1em}
+.chip{border:1px solid var(--line);background:transparent;color:var(--dim);border-radius:3px;padding:7px 10px;font-size:11px;letter-spacing:.05em}
+.chip.on{border-color:var(--gold);color:var(--gold);background:rgba(201,162,39,.08)}
+.tag{font-size:9px;letter-spacing:.06em;color:var(--gold);border:1px solid var(--line);border-radius:3px;padding:1px 6px;display:inline-block}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+
+<script>
+const KEY = "graham-vault";
+
+function loadDB(){try{const v=localStorage.getItem(KEY);return v?JSON.parse(v):{};}catch{return{};}}
+function saveDB(){try{localStorage.setItem(KEY,JSON.stringify(db));}catch{}}
+const fmt$ = n => (n<0?"-$":"$")+Math.abs(Math.round(n)).toLocaleString();
+const yearOf = month => { const m = String(month||"").match(/(\d{4})/); return m ? m[1] : "Other"; };
+
+function el(tag,attrs,...ch){
+  const e=document.createElement(tag);
+  if(attrs)for(const[k,v]of Object.entries(attrs)){
+    if(k==="style"&&typeof v==="object")Object.assign(e.style,v);
+    else if(k==="class")e.className=v;
+    else if(k.startsWith("on"))e.addEventListener(k.slice(2).toLowerCase(),v);
+    else e.setAttribute(k,v);
+  }
+  ch.flat(9).forEach(c=>{if(c!=null&&c!==false)e.append(c);});
+  return e;
+}
+const div=(a,...c)=>el("div",a,...c);
+const span=(a,...c)=>el("span",a,...c);
+
+let db = {}, draft = { month:"", profit:"", expenses:"", source:"" }, tab = "add", filterSource = "ALL";
+
+function init(){
+  const s = loadDB();
+  db = { start: s.start ?? 0, entries: s.entries || [], sources: s.sources || [] };
+}
+function commit(){ saveDB(); render(); }
+
+function render(){
+  const app = document.getElementById("app");
+  app.innerHTML = "";
+
+  // full running totals (unfiltered — hero always reflects everything)
+  const runningTotals = [];
+  let run = db.start;
+  db.entries.forEach(e => { run += (e.profit - e.expenses); runningTotals.push(run); });
+  const net = db.entries.length ? runningTotals[runningTotals.length-1] : db.start;
+  const netColor = net >= 0 ? "var(--green)" : "var(--red)";
+
+  // ── Masthead ──
+  app.appendChild(div({style:{padding:"26px 0 0"}},
+    div({class:"eyebrow"},"ONE NUMBER · UPDATED MONTHLY"),
+    div({class:"disp",style:{fontSize:"44px",fontWeight:"800",lineHeight:"1"}},"THE VAULT"),
+    div({style:{height:"2px",background:"var(--gold)",margin:"14px 0 16px"}})
+  ));
+
+  // ── Starting position ──
+  const startCard = div({class:"card"},
+    div({class:"eyebrow",style:{marginBottom:"8px"}},"STARTING POSITION"),
+    div({style:{fontSize:"10px",color:"var(--faint)",marginBottom:"10px"}},"Enter as negative if you're already down. This is the one honest number.")
+  );
+  const startInput = el("input",{inputmode:"text",placeholder:"e.g. -12000"});
+  startInput.value = db.start || "";
+  startInput.onchange = e => { db.start = parseFloat(e.target.value.replace(/[^0-9.-]/g,"")) || 0; commit(); };
+  startCard.appendChild(startInput);
+  app.appendChild(startCard);
+
+  // ── HERO (always all-accounts combined) ──
+  app.appendChild(div({class:"card",style:{textAlign:"left",padding:"22px 18px"}},
+    div({class:"eyebrow",style:{marginBottom:"6px"}},"NET POSITION · ALL ACCOUNTS"),
+    div({class:"disp",style:{fontSize:"56px",fontWeight:"800",lineHeight:"1",color:netColor}},fmt$(net))
+  ));
+
+  // ── Tabs ──
+  const tabs = div({style:{display:"flex",borderBottom:"1px solid var(--line)",marginBottom:"16px"}});
+  [["add","ADD"],["history","HISTORY"]].forEach(([id,name])=>{
+    const b = el("button",{class:"disp",style:{
+      flex:"1",padding:"10px 0",border:"none",background:"transparent",
+      color:tab===id?"var(--gold)":"var(--dim)",fontWeight:"600",fontSize:"15px",letterSpacing:".14em",
+      borderBottom:tab===id?"2px solid var(--gold)":"2px solid transparent",marginBottom:"-1px",
+    }}, name);
+    b.onclick = () => { tab = id; render(); };
+    tabs.appendChild(b);
+  });
+  app.appendChild(tabs);
+
+  // ══ ADD ══
+  if (tab === "add") {
+    const addCard = div({class:"card"},
+      div({class:"eyebrow",style:{marginBottom:"10px"}},"ADD MONTH")
+    );
+    const row1 = div({style:{marginBottom:"8px"}});
+    const monthInput = el("input",{placeholder:"Month — e.g. Jul 2026"});
+    monthInput.value = draft.month;
+    monthInput.oninput = e => draft.month = e.target.value;
+    row1.appendChild(monthInput);
+    addCard.appendChild(row1);
+
+    const row1b = div({style:{marginBottom:"8px"}});
+    const sourceInput = el("input",{placeholder:"Account — Personal, Apex, TopStep...",list:"sources"});
+    sourceInput.value = draft.source;
+    sourceInput.oninput = e => draft.source = e.target.value;
+    const dl = el("datalist",{id:"sources"});
+    db.sources.forEach(s => dl.appendChild(el("option",{value:s})));
+    row1b.append(sourceInput, dl);
+    addCard.appendChild(row1b);
+
+    const row2 = div({style:{display:"flex",gap:"8px",marginBottom:"10px"}});
+    const profitInput = el("input",{placeholder:"Profit",inputmode:"decimal",style:{flex:"1"}});
+    profitInput.value = draft.profit;
+    profitInput.oninput = e => draft.profit = e.target.value;
+    const expInput = el("input",{placeholder:"Expenses",inputmode:"decimal",style:{flex:"1"}});
+    expInput.value = draft.expenses;
+    expInput.oninput = e => draft.expenses = e.target.value;
+    row2.append(profitInput, expInput);
+    addCard.appendChild(row2);
+
+    const addBtn = el("button",{class:"btn",style:{width:"100%"}},"ADD TO VAULT");
+    addBtn.onclick = () => {
+      const p = parseFloat(draft.profit) || 0;
+      const ex = parseFloat(draft.expenses) || 0;
+      if (!draft.month.trim()) { monthInput.style.borderColor = "var(--red)"; return; }
+      const src = draft.source.trim() || "Unspecified";
+      db.entries.push({ month: draft.month.trim(), profit: p, expenses: ex, source: src });
+      if (!db.sources.includes(src)) db.sources.push(src);
+      draft = { month:"", profit:"", expenses:"", source:"" };
+      commit();
+    };
+    addCard.appendChild(addBtn);
+    addCard.appendChild(div({style:{fontSize:"10px",color:"var(--faint)",marginTop:"8px"}},
+      "Account field remembers what you type — start typing a prop firm name and it'll suggest past ones."));
+    app.appendChild(addCard);
+
+    if (db.entries.length) {
+      const recentCard = div({class:"card"}, div({class:"eyebrow",style:{marginBottom:"10px"}},"MOST RECENT"));
+      const e = db.entries[db.entries.length - 1];
+      const entryNet = e.profit - e.expenses;
+      recentCard.appendChild(div(null,
+        div({style:{display:"flex",justifyContent:"space-between",marginBottom:"4px"}},
+          span({style:{fontWeight:"700",fontSize:"13px"}},e.month+"  ",span({class:"tag"},e.source)),
+          span({style:{fontWeight:"700",fontSize:"13px",color:entryNet>=0?"var(--green)":"var(--red)"}},fmt$(entryNet))
+        ),
+        div({style:{fontSize:"11px",color:"var(--dim)"}},"profit "+fmt$(e.profit)+"  ·  expenses "+fmt$(e.expenses))
+      ));
+      app.appendChild(recentCard);
+    }
+  }
+
+  // ══ HISTORY ══
+  if (tab === "history") {
+    if (!db.entries.length) {
+      app.appendChild(div({class:"card",style:{color:"var(--dim)",fontSize:"13px"}},"Nothing logged yet."));
+    } else {
+      // filter chips
+      const chipRow = div({style:{display:"flex",flexWrap:"wrap",gap:"6px",marginBottom:"14px"}});
+      const allChip = el("button",{class:"chip "+(filterSource==="ALL"?"on":"")},"ALL");
+      allChip.onclick = () => { filterSource = "ALL"; render(); };
+      chipRow.appendChild(allChip);
+      db.sources.forEach(s => {
+        const c = el("button",{class:"chip "+(filterSource===s?"on":"")}, s);
+        c.onclick = () => { filterSource = s; render(); };
+        chipRow.appendChild(c);
+      });
+      app.appendChild(chipRow);
+
+      const filtered = db.entries
+        .map((e,i)=>({...e, idx:i, running: runningTotals[i]}))
+        .filter(e => filterSource==="ALL" || e.source===filterSource);
+
+      if (!filtered.length) {
+        app.appendChild(div({class:"card",style:{color:"var(--dim)",fontSize:"13px"}},"Nothing for this account yet."));
+      } else {
+        const years = {};
+        filtered.forEach(e => { const y = yearOf(e.month); (years[y]=years[y]||[]).push(e); });
+        const sortedYears = Object.keys(years).sort((a,b)=>b.localeCompare(a));
+
+        sortedYears.forEach(y => {
+          const group = years[y];
+          const yearProfit = group.reduce((a,e)=>a+e.profit,0);
+          const yearExp = group.reduce((a,e)=>a+e.expenses,0);
+          const yearNet = yearProfit - yearExp;
+
+          const yc = div({class:"card",style:{borderLeft:"2px solid var(--gold)"}},
+            div({style:{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:"10px"}},
+              span({class:"disp",style:{fontSize:"20px",fontWeight:"600",letterSpacing:".06em"}},y),
+              span({style:{fontSize:"15px",fontWeight:"700",color:yearNet>=0?"var(--green)":"var(--red)"}},fmt$(yearNet))
+            ),
+            div({style:{display:"flex",justifyContent:"space-between",fontSize:"11px",color:"var(--dim)",marginBottom:"12px",paddingBottom:"12px",borderBottom:"1px solid var(--hair)"}},
+              span(null,"profit "+fmt$(yearProfit)+"  ·  expenses "+fmt$(yearExp)),
+              filterSource==="ALL" ? span(null,"") : span(null,group.length+" entries")
+            )
+          );
+
+          group.forEach(e => {
+            const entryNet = e.profit - e.expenses;
+            const row = div({style:{padding:"8px 0",borderBottom:"1px solid var(--hair)"}},
+              div({style:{display:"flex",justifyContent:"space-between",marginBottom:"3px"}},
+                span({style:{fontSize:"12px"}},e.month+"  ",span({class:"tag"},e.source)),
+                span({style:{fontSize:"12px",fontWeight:"700",color:entryNet>=0?"var(--green)":"var(--red)"}},fmt$(entryNet))
+              ),
+              div({style:{fontSize:"10px",color:"var(--faint)"}},"profit "+fmt$(e.profit)+"  ·  expenses "+fmt$(e.expenses)+(filterSource==="ALL"?"  ·  running "+fmt$(e.running):""))
+            );
+            const delBtn = el("button",{class:"ghost",style:{marginTop:"5px",fontSize:"9px",padding:"3px 8px"}},"REMOVE");
+            delBtn.onclick = () => { db.entries.splice(e.idx,1); commit(); };
+            row.appendChild(delBtn);
+            yc.appendChild(row);
+          });
+
+          app.appendChild(yc);
+        });
+      }
+
+      app.appendChild(div({style:{fontSize:"10px",color:"var(--faint)",textAlign:"center",padding:"6px 0 4px"}},
+        "Filter by account for tax time — personal (Section 1256 / Form 6781) and each prop firm (1099-NEC) are taxed differently."));
+    }
+  }
+
+  // ── Backup ──
+  const backupRow = div({style:{display:"flex",gap:"8px",justifyContent:"center",paddingTop:"14px"}});
+  const exportBtn = el("button",{class:"ghost"},"EXPORT DATA");
+  exportBtn.onclick = () => {
+    const s = JSON.stringify(db);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(s).then(()=>alert("Backup copied. Paste into Notes and keep it."),()=>prompt("Copy this backup:",s));
+    } else prompt("Copy this backup:",s);
+  };
+  const importBtn = el("button",{class:"ghost"},"IMPORT");
+  importBtn.onclick = () => {
+    const s = prompt("Paste your backup:");
+    if(!s) return;
+    try { db = JSON.parse(s); saveDB(); render(); alert("Restored."); }
+    catch(e){ alert("Invalid backup."); }
+  };
+    const resetBtn = el("button",{class:"ghost",style:{borderColor:"var(--red)",color:"var(--red)"}},"RESET");
+  resetBtn.onclick = () => {
+    if(confirm("Wipe all data and start fresh? This cannot be undone.")){
+      try{localStorage.removeItem("graham-vault");}catch(e){}
+      location.reload();
+    }
+  };
+  backupRow.append(exportBtn, importBtn, resetBtn);
+  app.appendChild(backupRow);
+
+  app.appendChild(div({style:{textAlign:"center",paddingTop:"10px",fontSize:"9px",color:"var(--faint)",letterSpacing:".2em"}},"SAVED ON DEVICE"));
+}
+
+init();
+render();
+</script>
+</body>
+</html>
